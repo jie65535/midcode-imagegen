@@ -29,9 +29,14 @@ export MIDCODE_API_KEY
 ```sh
 python scripts/generate.py generate --prompt "陶瓷熊猫坐在竹林里，顶部留白" --size 1024x1536 --out output/imagegen/panda.png
 python scripts/generate.py edit --image input.png --prompt "把背景改为浅灰色，保留主体和光线" --out output/imagegen/panda-edit.png
+python scripts/generate.py generate --prompt "从零生成一段蓝球在固定背景上上下弹跳的循环动图" --output-format gif --out output/imagegen/bouncing-ball.gif
 ```
 
-默认输出到当前目录下的 `output/imagegen/output.png`。使用 `--out-dir output/imagegen` 时，文件名为 `image_1.png`、`image_2.png` 等。用 `--out` 和 `--n 2` 时，在文件名后加 `-1`、`-2`。如需 JPEG 或 WebP，使用对应的 `--output-format` 和文件扩展名。目标文件已存在时命令会停止，确认需要替换时加 `--force`。
+默认输出到当前目录下的 `output/imagegen/output.png`。使用 `--out-dir output/imagegen` 时，文件名为 `image_1.png`、`image_2.png` 等。用 `--out` 和 `--n 2` 时，在文件名后加 `-1`、`-2`。如需 JPEG、WebP 或 GIF，使用对应的 `--output-format` 和文件扩展名。目标文件已存在时命令会停止，确认需要替换时加 `--force`。
+
+GIF 可以用 `--frame-count` 指定 2–16 帧，用 `--frame-duration-ms` 指定每帧毫秒数。选项省略时使用供应商默认值。遇到 GIF 和静态图混合返回时，脚本按文件内容提取所请求数量的 GIF。
+
+已有动图可用 `edit --image input.gif --output-format gif` 编辑。脚本上传原始 GIF，输出的构图和动作可能由 MidCode 重新生成。
 
 脚本将提示词和编辑所选的图片发往 `https://midcode.cc/v1`，使用 MidCode 账户额度。请求记录只保留参数、状态、可用的请求 ID 和输出文件名。用 `--dry-run` 离线检查参数、本地图片和输出路径，或用 `--help` 查看模型、透明背景和遮罩等选项。
 

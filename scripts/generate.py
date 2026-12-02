@@ -38,10 +38,13 @@ def parse_args(argv):
     parser.add_argument('--size', default='auto', help='auto or WIDTHxHEIGHT, e.g. 1024x1536')
     parser.add_argument('--quality', choices=['auto', 'low', 'medium', 'high', 'xhigh', 'max'], default='auto')
     parser.add_argument('--background', choices=['auto', 'opaque', 'transparent'], default='auto')
-    parser.add_argument('--output-format', choices=['png', 'jpeg', 'webp'], default='png')
+    parser.add_argument('--output-format', choices=['png', 'jpeg', 'webp', 'gif'], default='png')
     parser.add_argument('--output-compression', type=int, help='0..100 for JPEG or WebP')
+    parser.add_argument('--frame-count', type=int, help='2..16 frames for GIF output')
+    parser.add_argument('--frame-duration-ms', type=int, help='delay per GIF frame in milliseconds')
     parser.add_argument('--n', type=int, default=1, help='number of images, default: 1')
-    parser.add_argument('--image', type=Path, action='append', default=[], help='local reference image, repeat for more')
+    parser.add_argument('--image', type=Path, action='append', default=[],
+                        help='local PNG, JPEG, WebP, or GIF reference, repeat for more')
     parser.add_argument('--mask', type=Path, help='PNG alpha mask for the first reference image')
     parser.add_argument('--auth', choices=['bearer', 'x-api-key'], default='bearer')
     parser.add_argument('--timeout', type=float, default=600, help='network timeout in seconds, default: 600')
@@ -61,7 +64,9 @@ def image_format(content):
         return 'jpeg', 'image/jpeg'
     if content.startswith(b'RIFF') and content[8:12] == b'WEBP':
         return 'webp', 'image/webp'
-    raise ValueError('Expected PNG, JPEG, or WebP image data.')
+    if content.startswith((b'GIF87a', b'GIF89a')):
+        return 'gif', 'image/gif'
+    raise ValueError('Expected PNG, JPEG, WebP, or GIF image data.')
 
 
 def build_payload(args):
@@ -83,9 +88,20 @@ def build_payload(args):
         quality=args.quality, background=args.background, output_format=args.output_format,
     )
     if args.output_compression is not None:
-        if args.output_format == 'png' or not 0 <= args.output_compression <= 100:
+        if args.output_format not in ('jpeg', 'webp') or not 0 <= args.output_compression <= 100:
             raise ValueError('Compression requires JPEG or WebP and a value from 0 to 100.')
         payload['output_compression'] = args.output_compression
+    if args.frame_count is not None or args.frame_duration_ms is not None:
+        if args.output_format != 'gif':
+            raise ValueError('Frame options require --output-format gif.')
+        if args.frame_count is not None:
+            if not 2 <= args.frame_count <= 16:
+                raise ValueError('GIF frame count must be between 2 and 16.')
+            payload['frame_count'] = args.frame_count
+        if args.frame_duration_ms is not None:
+            if args.frame_duration_ms <= 0:
+                raise ValueError('GIF frame duration must be positive.')
+            payload['frame_duration_ms'] = args.frame_duration_ms
     return payload
 
 
@@ -246,17 +262,37 @@ def main(argv=None):
         items = result.get('data') if isinstance(result, dict) else None
         if not isinstance(items, list) or not items:
             raise ValueError('Expected a nonempty data array in the API response.')
-        if len(items) != args.n:
+        gif_output = args.output_format == 'gif'
+        record['returned_items'] = len(items)
+        if not gif_output and len(items) != args.n:
             raise ValueError(f'Requested {args.n} image(s) and received {len(items)}.')
-        for output, item in zip(outputs, items):
-            content = image_data(opener, item, args.timeout)
-            actual_format, _ = image_format(content)
+        for index, item in enumerate(items, start=1):
+            try:
+                content = image_data(opener, item, args.timeout)
+                actual_format, _ = image_format(content)
+            except (OSError, http.client.HTTPException, ValueError) as exc:
+                if not gif_output:
+                    raise
+                reason = type(exc).__name__
+                if isinstance(exc, urllib.error.HTTPError):
+                    reason = f'HTTP {exc.code}'
+                    exc.close()
+                record.setdefault('unreadable_items', []).append({'index': index, 'error': reason})
+                continue
             if actual_format != args.output_format:
+                if gif_output:
+                    continue
                 raise ValueError(f'Requested {args.output_format} and received {actual_format}.')
+            output = outputs[len(record['images'])]
             save_image(output, content, args.force)
             record['images'].append(output.name)
             write_record(record_path, record)
             print(output.resolve(), flush=True)
+            if len(record['images']) == args.n:
+                break
+        if len(record['images']) < args.n:
+            found = len(record['images'])
+            raise ValueError(f'Requested {args.n} GIF(s) and found {found} among {len(items)} returned result(s).')
     except urllib.error.HTTPError as exc:
         if record['status'] == 'submitting':
             record['request_id'] = request_id(exc.headers, key)
